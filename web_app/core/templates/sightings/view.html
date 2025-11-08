@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ sighting.species }}</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.3/dist/leaflet.css" />
+    <link rel="stylesheet" href="../../static/view.css">
+</head>
+<body>
+
+<header>
+    <a class = "Logo" href="{{ url_for('main.home') }}">
+        Genghis Pond
+    </a> 
+    <a href="{{ url_for('sightings.list_view') }}">
+        Sightings List
+    </a> 
+    <a href="{{ url_for('sightings.map_view') }}">
+        Map
+    </a>
+</header>
+<hr>
+
+<div class = "sighting">
+    <div class = "partOne">
+        <h2 class = "upperCase">{{ sighting.species }}</h2>
+        {% if sighting.image_file %}
+            {% if sighting.image_file.startswith('http') %}
+                <img class="animalImg" src="{{ sighting.image_file }}" alt="Sighting image">
+            {% else %}
+                {% if sighting.image_file %}
+                  {% if sighting.image_file.startswith('http') %}
+                    <img class="animalImg" src="{{ sighting.image_file }}" alt="{{ sighting.species }}">
+                  {% else %}
+                    <img class="animalImg" src="{{ url_for('static', filename='uploads/' + sighting.image_file) }}" alt="{{ sighting.species }}">
+                  {% endif %}
+                {% endif %}
+            {% endif %}
+        {% endif %}
+        <p class = "fontSize"><strong>Date Taken:</strong> {{ sighting.date_posted.strftime('%Y-%m-%d') }}</p>
+        {% if sighting.description %}
+            <p class = "fontSize" id = "description"><strong>Description:</strong> {{ sighting.description }}</p>
+        {% endif %}
+    </div>
+    <div id="sighting-map"></div>
+    
+</div>
+
+
+<form method="POST" action="{{ url_for('sightings.submit_vote', sighting_id=sighting._id) }}">
+    {{ form.hidden_tag() }}
+    <div>
+        <h2>Species doesn't look right?</h2>
+    </div>
+
+    <div class = "formatForm">
+        <div>
+            <div id="issues">
+                <label>Enter a correction here:</label><br>
+                {{ form.species_guess(id="species_guess") }}<br>
+            </div>
+
+            <div id="rate">
+                <label>Rate confidence in your correction (1-5):</label><br>
+                {{ form.correction_confidence(id="correction_confidence", min=1, max=5) }}<br>
+            </div>
+        </div>
+
+        <button type="submit" id = "submit">Submit Correction</button>
+    </div>
+</form>
+
+{% if species_votes %}
+    <div class = "bottomPad">
+        <div class = "seeVotes">
+            <h3>See what {{vote_num}} others have voted this specimen to be!</h3>
+            <ul>
+                {% for species in species_votes %}
+                    <li>
+                        Suggested species: <strong class = "upperCase">{{ species }}</strong><br>
+                        Percentage confidence-weighted votes: {{ species_votes[species] }}%
+                    </li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+
+{% else %}
+    <div class= "bottomPad">
+        <div class = "seeVotes">
+            <p>No one has voted on this species yet. You can be the first!</p>
+        </div>
+    </div>
+    
+{% endif %}
+
+<script src="https://unpkg.com/leaflet@1.9.3/dist/leaflet.js"></script>
+<script>
+    const map = L.map('sighting-map').setView(["{{sighting.latitude }}", "{{ sighting.longitude }}"], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+    L.marker(["{{ sighting.latitude }}", "{{ sighting.longitude }}"]).addTo(map)
+        .bindPopup("{{ sighting.species }}").openPopup();
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/fuse.js@6.6.2"></script> 
+<script>
+document.addEventListener('DOMContentLoaded', function() { // also dk about this JS -- anna
+    const speciesGuessInput = document.getElementById('species_guess');
+    const correctionConfidenceInput = document.getElementById('correction_confidence');
+
+    let validSpecies = [];
+    let fuse = null;
+
+    console.log('Sending photo for prediction');
+    // valid species from full_data.tsv "common_name" column
+    fetch('{{ url_for("sightings.species_names") }}')
+        .then(response => response.json())
+        .then(data => {
+            validSpecies = data;
+            fuse = new Fuse(validSpecies, {
+                includeScore: true,
+                threshold: 0.4,
+            });
+        })
+        .catch(error => {
+            console.error('Error fetching species list:', error);
+        });
+
+    let suggestionBox = null;
+
+    speciesGuessInput.addEventListener('input', function() {
+        const guess = speciesGuessInput.value.trim();
+        correctionConfidenceInput.disabled = guess === '';
+
+        if (!guess || !fuse) { // fuzzy search for nearest valid name from full_data.tsv
+            if (suggestionBox) suggestionBox.remove();
+            return;
+        }
+
+        const results = fuse.search(guess, { limit: 5 });
+        if (results.length > 0) {
+            showSuggestions(results.map(r => r.item));
+        } else {
+            if (suggestionBox) suggestionBox.remove();
+        }
+    });
+
+    // dropdown suggestion for autocomplete valid name
+    function showSuggestions(suggestions) {
+        if (suggestionBox) suggestionBox.remove();
+
+        suggestionBox = document.createElement('div');
+        suggestionBox.style.position = 'absolute';
+        suggestionBox.style.border = '1px solid #ccc';
+        suggestionBox.style.background = 'white';
+        suggestionBox.style.color = "black";
+        suggestionBox.style.zIndex = 1000;
+        suggestionBox.style.width = speciesGuessInput.offsetWidth + 'px';
+        
+        suggestions.forEach(function(s) {
+            const item = document.createElement('div');
+            item.style.padding = '5px';
+            item.style.cursor = 'pointer';
+            item.innerText = s;
+            item.addEventListener('click', function() {
+                speciesGuessInput.value = s;
+                suggestionBox.remove();
+                correctionConfidenceInput.disabled = false;
+            });
+            suggestionBox.appendChild(item);
+        });
+
+        const rect = speciesGuessInput.getBoundingClientRect();
+        suggestionBox.style.left = rect.left + window.scrollX + 'px';
+        suggestionBox.style.top = rect.bottom + window.scrollY + 'px';
+        
+        document.body.appendChild(suggestionBox);
+    }
+
+    document.addEventListener('click', function(event) {
+        if (suggestionBox && !speciesGuessInput.contains(event.target) && !suggestionBox.contains(event.target)) {
+            suggestionBox.remove();
+        }
+
+    function toggleConfidenceRequirement() {
+        if (speciesGuessInput.value.trim().length > 0) {
+            correctionConfidenceInput.disabled = false;
+            correctionConfidenceInput.required = true;
+        } else {
+            correctionConfidenceInput.disabled = true;
+            correctionConfidenceInput.required = false;
+            correctionConfidenceInput.value = ''; // optional: clears value if disabled
+        }
+    }
+
+    // Listen for typing changes
+    speciesGuessInput.addEventListener('input', toggleConfidenceRequirement);
+
+    // Make sure it's set correctly on page load too
+    toggleConfidenceRequirement();
+    });
+});
+</script>
+
+</body>
+</html>
